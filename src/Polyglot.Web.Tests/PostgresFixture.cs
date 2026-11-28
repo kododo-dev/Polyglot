@@ -12,9 +12,9 @@ public sealed class PostgresFixture : IAsyncLifetime
         .WithCommand("-c", "max_connections=500")
         .Build();
 
-    public Task InitializeAsync() => _container.StartAsync();
+    public async ValueTask InitializeAsync() => await _container.StartAsync();
 
-    public async Task DisposeAsync() => await _container.DisposeAsync();
+    public async ValueTask DisposeAsync() => await _container.DisposeAsync();
 
     public async Task<string> CreateDatabaseAsync()
     {

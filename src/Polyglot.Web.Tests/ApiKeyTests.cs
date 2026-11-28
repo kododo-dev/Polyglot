@@ -15,9 +15,9 @@ public sealed partial class ApiKeyTests(PostgresFixture postgres) : IAsyncLifeti
     [GeneratedRegex("^pg_[a-z0-9]{8}_[A-Za-z0-9]{43}$")]
     private static partial Regex TokenPattern();
 
-    public Task InitializeAsync() => Task.CompletedTask;
+    public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         foreach (var factory in _factories)
             await factory.DisposeAsync();

@@ -41,10 +41,14 @@ services:
   polyglot:
     image: ghcr.io/kododo-dev/polyglot:latest
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       ConnectionStrings__Default: "Host=db;Port=5432;Database=polyglot;Username=polyglot;Password=polyglot;Gss Encryption Mode=Disable"
       Polyglot__Cultures: "en,pl,de"
+      # Behind a reverse proxy, trust its X-Forwarded-For, so the rate limits count each client and not the proxy.
+      # Use the address or network the container sees the proxy from; 172.16.0.0/12 covers Docker's own networks,
+      # including a proxy on this host. Without it Polyglot ignores the headers and logs a warning when they come in.
+      # Polyglot__TrustedProxies: "172.16.0.0/12"
     depends_on:
       db:
         condition: service_healthy
@@ -91,8 +95,11 @@ Everything is configured through environment variables (or `appsettings.json`).
 | `Polyglot__DefaultCulture` | `en` | Default culture. Added to the list if missing. |
 | `Polyglot__EditorPath` | `/translations` | Path the editor is mounted at. |
 | `Polyglot__PathBase` | empty | Path base when served under a sub-path behind a reverse proxy. |
+| `Polyglot__TrustedProxies` | empty | Comma-separated addresses or networks of the reverse proxies in front of Polyglot, e.g. `172.16.0.0/12`. Their `X-Forwarded-For` and `X-Forwarded-Proto` headers are used. |
 
-The container listens on port `8080` and trusts `X-Forwarded-*` headers. `GET /health` returns `200` when the app is up, for a liveness probe. `GET /health/ready` also checks that PostgreSQL can be reached and returns `503` when it cannot, for a readiness probe.
+The container listens on port `8080`. The compose file above publishes it on `127.0.0.1` only, for a reverse proxy on the same machine; publish it on all addresses only if nothing else should stand in front of it.
+
+`X-Forwarded-*` headers are ignored unless the request comes from an address in `Polyglot__TrustedProxies`. Set it when Polyglot runs behind a reverse proxy: otherwise every request seems to come from the proxy, so all users share one sign-in limit, and the sign-in cookie and the OpenID Connect redirect use `http`. For a proxy on the Docker host, use the address the container sees, such as the network of the compose project (`docker network inspect`), or `172.16.0.0/12` for any of Docker's own networks, as in the commented line of the compose file. When `X-Forwarded-*` headers come from an address that is not trusted, Polyglot logs a warning once after startup, naming that address. Do not set `ASPNETCORE_FORWARDEDHEADERS_ENABLED`, which trusts the headers from anyone. `GET /health` returns `200` when the app is up, for a liveness probe. `GET /health/ready` also checks that PostgreSQL can be reached and returns `503` when it cannot, for a readiness probe.
 
 ### Authentication
 
@@ -102,9 +109,9 @@ The container listens on port `8080` and trusts `X-Forwarded-*` headers. `GET /h
 | `Polyglot__Auth__Local__Enabled` | `true` | Username and password sign-in. |
 | `Polyglot__Auth__Bootstrap__Username` | `admin` | Initial administrator, created when the instance has no users. |
 | `Polyglot__Auth__Bootstrap__Password` | generated | Its password. When empty, a random one is generated and logged once. |
-| `Polyglot__Auth__LoginAttemptsPerMinute` | `10` | Sign-in attempts allowed per client address per minute. |
+| `Polyglot__Auth__LoginAttemptsPerMinute` | `10` | Sign-in attempts allowed per client address (IPv6: per /64 network) per minute. |
 
-Roles: **Admin** (editor plus user management), **Editor** (translation editor), **None** (signed in, no access). Role changes and disabling a user take effect on the next request. The last active administrator cannot be demoted or disabled. Administrators manage users on the **Users** page, and everyone can change their own password on the account page their name at the bottom of the menu links to.
+Roles: **Admin** (editor plus user management), **Editor** (translation editor), **None** (signed in, no access). Role changes and disabling a user take effect on the next request. A new password, set by the user or by an administrator, ends the user's other sessions. The last active administrator cannot be demoted or disabled. Administrators manage users on the **Users** page, and everyone can change their own password on the account page their name at the bottom of the menu links to.
 
 Data Protection keys (which protect the sign-in cookie) are stored in the database, so sessions survive restarts and work across replicas. They are stored unencrypted; protect access to the database accordingly.
 
@@ -127,7 +134,7 @@ Users are created on their first sign-in. To use OIDC only, set `Polyglot__Auth_
 
 ### History
 
-Every change to a translation is recorded with its old and new value, who made it and when. Editors and administrators see the history on the **History** page, can filter it by key, language, user or the days of the change (in UTC), and can undo a change. An undo sets the translation back to its value before that change, and is recorded as a change of its own.
+Every change to a translation is recorded with its old and new value, who made it and when. Editors and administrators see the history on the **History** page, can filter it by key, language, user or the days of the change (in UTC), and can undo a change. An undo sets the translation back to its value before that change, and is recorded as a change of its own. A change can be undone only while it is the latest change of that translation and the translation still has the value it left; after a later change, undo that one first, even when it put the same value back.
 
 The history is kept in the database next to the users, so it needs authentication to be enabled. Nothing is removed from it yet.
 
@@ -156,7 +163,8 @@ To try the API in a browser, open `/api-reference/`. It is an interactive refere
 | Variable | Default | Description |
 |---|---|---|
 | `Polyglot__Api__Enabled` | `true` | The delivery API. Not mapped when authentication is disabled, because there is then no way to issue or revoke a key. |
-| `Polyglot__Api__RequestsPerMinute` | `120` | Requests allowed per key per minute; requests without a usable key are counted per client address. Excess requests get `429` with `Retry-After`. |
+| `Polyglot__Api__RequestsPerMinute` | `120` | Requests allowed per key per minute, counted once the key is accepted. Excess requests get `429` with `Retry-After`. |
+| `Polyglot__Api__RequestsPerMinutePerAddress` | `600` | Requests allowed per client address per minute, counted before the key is checked, so made-up keys are limited too. IPv6 addresses are counted per /64 network, and IPv4-mapped IPv6 addresses as their IPv4 address. |
 | `Polyglot__Api__SnapshotCacheSeconds` | `10` | How long the API reuses one read of all translations. `0` reads the database on every request. |
 | `Polyglot__Api__OpenApi__Enabled` | `true` | Serves the OpenAPI document and the API reference. |
 

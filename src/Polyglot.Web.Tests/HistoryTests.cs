@@ -234,6 +234,102 @@ public sealed partial class HistoryTests(PostgresFixture postgres) : IAsyncLifet
     }
 
     [Fact]
+    public async Task Undo_refuses_a_change_that_a_later_one_replaced()
+    {
+        var factory = await CreateAppAsync();
+        var client = await SignInAsync(factory);
+        await SaveInEditorAsync(client, [("Checkout.Pay", "pl", "Zapłać")]);
+        await SaveInEditorAsync(client, [("Checkout.Pay", "pl", "Płacę")]);
+        var middle = (await ChangesAsync(factory)).Last();
+        await SaveInEditorAsync(client, [("Checkout.Pay", "pl", "Płać")]);
+        var count = (await ChangesAsync(factory)).Count;
+
+        var response = await UndoAsync(client, middle.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("Płać", await StoredValueAsync(factory, "Checkout.Pay", "pl"));
+        Assert.Equal(count, (await ChangesAsync(factory)).Count);
+    }
+
+    // Needs Docker (PostgreSQL); not run in the session that added it.
+    [Fact]
+    public async Task Undo_refuses_a_change_followed_by_a_later_one_that_put_the_value_back()
+    {
+        var factory = await CreateAppAsync();
+        var client = await SignInAsync(factory);
+        await SaveInEditorAsync(client, [("Checkout.Pay", "pl", "Zapłać")]);
+        await SaveInEditorAsync(client, [("Checkout.Pay", "pl", "Płacę")]);
+        var middle = (await ChangesAsync(factory)).Last();
+        await SaveInEditorAsync(client, [("Checkout.Pay", "pl", "Płać")]);
+        await SaveInEditorAsync(client, [("Checkout.Pay", "pl", "Płacę")]);
+
+        // The value is again the one the middle change left, but a later change came after it.
+        var response = await UndoAsync(client, middle.Id);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("Płacę", await StoredValueAsync(factory, "Checkout.Pay", "pl"));
+    }
+
+    // Needs Docker (PostgreSQL); not run in the session that added it.
+    [Fact]
+    public async Task Undo_writes_the_culture_as_configured()
+    {
+        var factory = await CreateAppAsync();
+        var client = await SignInAsync(factory);
+        // Written outside the editor in another spelling of the culture, so the history holds "PL".
+        var store = factory.Services.GetRequiredService<IStore>();
+        await store.SetAsync([new Translation("Checkout.Pay", "PL", "Zapłać")]);
+        await store.SetAsync([new Translation("Checkout.Pay", "PL", "Płacę")]);
+        var edit = (await ChangesAsync(factory)).Last();
+        Assert.Equal("PL", edit.Culture);
+
+        var response = await UndoAsync(client, edit.Id);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var stored = Assert.Single(await store.GetAllAsync(), t => t.Key == "Checkout.Pay");
+        Assert.Equal(("pl", "Zapłać"), (stored.Culture, stored.Value));
+    }
+
+    [Fact]
+    public async Task Undo_is_seen_by_the_localizer_at_once()
+    {
+        var factory = await CreateAppAsync();
+        var client = await SignInAsync(factory);
+        await SaveInEditorAsync(client, [("Checkout.Pay", "en", "Pay")]);
+        await SaveInEditorAsync(client, [("Checkout.Pay", "en", "Pay now")]);
+
+        await UndoAsync(client, (await ChangesAsync(factory)).Last().Id);
+
+        var previous = System.Globalization.CultureInfo.CurrentUICulture;
+        System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("en");
+        try
+        {
+            var localizer = factory.Services.GetRequiredService<Microsoft.Extensions.Localization.IStringLocalizerFactory>().Create("", "");
+            Assert.Equal("Pay", localizer["Checkout.Pay"].Value);
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = previous;
+        }
+    }
+
+    [Fact]
+    public async Task A_save_with_deletes_and_writes_records_both_as_one_change_set()
+    {
+        var factory = await CreateAppAsync();
+        var client = await SignInAsync(factory);
+        await SaveInEditorAsync(client, [("Old.Key", "en", "Old"), ("Kept.Key", "en", "Kept")]);
+
+        await SaveInEditorAsync(client, [("New.Key", "en", "New"), ("Kept.Key", "en", "Kept")], delete: [("Old.Key", "en")]);
+
+        var last = (await ChangesAsync(factory)).Skip(2).ToList();
+        Assert.Equal(2, last.Count);
+        Assert.Single(last.Select(c => c.ChangeSetId).Distinct());
+        Assert.Contains(last, c => c is { Key: "Old.Key", OldValue: "Old", NewValue: null });
+        Assert.Contains(last, c => c is { Key: "New.Key", OldValue: null, NewValue: "New" });
+    }
+
+    [Fact]
     public async Task Undoing_an_added_translation_removes_it()
     {
         var factory = await CreateAppAsync();

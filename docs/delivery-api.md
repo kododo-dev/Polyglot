@@ -207,19 +207,25 @@ reaches consuming apps within `SnapshotCacheSeconds` plus the client's own poll 
 | `401` | missing, malformed, unknown, expired or disabled key | `urn:polyglot:error:unauthorized` |
 | `403` | valid key without the required scope | `urn:polyglot:error:forbidden` |
 | `404` | neither the culture nor any of its parents is supported | `urn:polyglot:error:not-found` |
-| `429` | per-key rate limit exceeded; includes `Retry-After` | `urn:polyglot:error:rate-limited` |
+| `429` | per-address or per-key rate limit exceeded; includes `Retry-After` | `urn:polyglot:error:rate-limited` |
 
 The types are URNs, not URLs. Clients compare them, and a documentation link would eventually break.
 
 `401` does not say whether a key is unknown or disabled. Administrators see that difference in the
 logs. The caller does not need it.
 
-Rate limiting uses a fixed window per key, `Polyglot__Api__RequestsPerMinute` (default `120`). That is
-enough for polling and still limits a misconfigured client. The window is partitioned by the key
-identifier read directly from the header, not by the authenticated principal, and the limiter runs
-before authentication. This way a flood of invalid keys is rejected without a database lookup for
-each request. Requests without a parsable key are counted per client address, as sign-in attempts
-are.
+Rate limiting has two fixed windows of one minute. The first counts every request per client address,
+`Polyglot__Api__RequestsPerMinutePerAddress` (default `600`), and runs before the key is checked. This way
+a flood of invalid or made-up keys is rejected without a database lookup for each request, whatever key
+it sends. The second counts per key, `Polyglot__Api__RequestsPerMinute` (default `120`), and only
+requests whose key was accepted. That is enough for polling and still limits a misconfigured client, and
+requests that only name a key's identifier cannot use up its budget. Several apps behind one address
+share the first limit. An IPv6 client is counted by its /64 network, since it usually has the whole
+network and could otherwise use a new address for every request; an IPv4-mapped IPv6 address
+(`::ffff:203.0.113.7`) counts as its IPv4 address. The sign-in limit counts addresses the same way.
+Behind a reverse proxy, set `Polyglot__TrustedProxies` so the address is the client's and not the
+proxy's; when `X-Forwarded-*` headers come from an address that is not trusted, Polyglot logs a
+warning once.
 
 ## Configuration
 
@@ -227,6 +233,7 @@ are.
 |---|---|---|
 | `Polyglot__Api__Enabled` | `true` | Delivery API. Requires `Polyglot__Auth__Enabled=true`, which in turn requires a database. |
 | `Polyglot__Api__RequestsPerMinute` | `120` | Requests allowed per key per minute. |
+| `Polyglot__Api__RequestsPerMinutePerAddress` | `600` | Requests allowed per client address (IPv6: per /64 network) per minute, counted before the key is checked. |
 | `Polyglot__Api__SnapshotCacheSeconds` | `10` | How long a snapshot is reused in process. `0` reads the store on every request. |
 | `Polyglot__Api__OpenApi__Enabled` | `true` | Serves the OpenAPI document at `/openapi/v1.json`, without a key. |
 

@@ -2,11 +2,16 @@ services:
   polyglot:
     build: .
     ports:
-      - "8080:8080"
+      # Only on this machine; a reverse proxy in front of it serves it to others.
+      - "127.0.0.1:8080:8080"
     environment:
       ConnectionStrings__Default: "Host=db;Port=5432;Database=polyglot;Username=polyglot;Password=polyglot;Gss Encryption Mode=Disable"
       Polyglot__Cultures: "en,pl,de"
       Polyglot__DefaultCulture: "en"
+      # Behind a reverse proxy, trust its X-Forwarded-For, so the rate limits count each client and not the proxy.
+      # Use the address or network the container sees the proxy from; 172.16.0.0/12 covers Docker's own networks,
+      # including a proxy on this host. Without it Polyglot ignores the headers and logs a warning when they come in.
+      # Polyglot__TrustedProxies: "172.16.0.0/12"
     depends_on:
       db:
         condition: service_healthy

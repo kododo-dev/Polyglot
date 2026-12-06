@@ -27,8 +27,8 @@ RUN dotnet publish Polyglot.Web/Polyglot.Web.csproj \
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 WORKDIR /app
 COPY --from=build /app ./
-# The base image already listens on 8080 (HTTP_PORTS); behind a proxy trust X-Forwarded-* headers.
-ENV ASPNETCORE_FORWARDEDHEADERS_ENABLED=true
+# The base image already listens on 8080 (HTTP_PORTS). X-Forwarded-* headers are trusted only from the proxies
+# named in Polyglot__TrustedProxies.
 EXPOSE 8080
 USER $APP_UID
 ENTRYPOINT ["dotnet", "Kododo.Polyglot.Web.dll"]

@@ -1,16 +1,24 @@
 import { useCallback, useState, type FormEvent } from 'react'
-import {
-  Box, Button, Chip, Link, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
-} from '@mui/material'
-import HistoryIcon from '@mui/icons-material/History'
+import { Box, Button, Link, MenuItem, Stack, TextField, Typography } from '@mui/material'
 import { useLocation } from 'react-router-dom'
-import { PageHeader, useI18n, useShell } from '@kododo-dev/way-shell'
+import { ApiError, EmptyState, ListHead, PageHeader, Section, StatusTag, columnsSx, listSx, useI18n, useShell, wideList } from '@kododo-dev/way-shell'
 import type { Change, History, HistoryQuery } from '../api.ts'
-import { Loaded, Messages, PageBody, Panel, Time } from '../shared.tsx'
+import { Loaded, Messages, PageBody, Time } from '../shared.tsx'
 import { errorMessages, useLoad } from '../hooks.ts'
 import { useConfirm } from '../confirm.tsx'
 
-const short = (value: string) => (value.length > 80 ? `${value.slice(0, 80)}…` : value)
+const COLUMNS = 'minmax(0, 1fr) minmax(0, 2fr) 140px 120px 90px'
+
+/** The name of a language, in the language of the panel; its code where the browser knows no name. */
+function languageName(culture: string, language: string) {
+  try {
+    return new Intl.DisplayNames([language], { type: 'language' }).of(culture) ?? culture
+  } catch {
+    return culture
+  }
+}
+
+const short = (value: string) => (value.length > 80 ? `${value.slice(0, 80)}...` : value)
 
 /** The filters live in the address (`#/history/?key=...`), so a filtered view can be shared and survives a reload. */
 function useQuery(): [HistoryQuery, (query: HistoryQuery) => void] {
@@ -41,18 +49,18 @@ function useQuery(): [HistoryQuery, (query: HistoryQuery) => void] {
 function ChangeCell({ change }: { change: Change }) {
   const { t } = useI18n()
   const value = { display: 'block', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } as const
-  const removed = <Box component="del" sx={{ ...value, color: 'error.main', bgcolor: 'rgba(211, 47, 47, 0.08)' }}>{change.oldValue}</Box>
-  const added = <Box component="span" sx={{ ...value, color: 'success.main', bgcolor: 'rgba(46, 125, 50, 0.08)' }}>{change.newValue}</Box>
-  if (change.oldValue === null)
-    return <><Chip size="small" color="success" variant="outlined" label={t('added')} sx={{ mb: 0.5 }} />{added}</>
-  if (change.newValue === null)
-    return <><Chip size="small" color="error" variant="outlined" label={t('removed')} sx={{ mb: 0.5 }} />{removed}</>
-  return <>{removed}{added}</>
+  // Told apart by the line through the old text, not only by the color.
+  const removed = <Box component="del" sx={{ ...value, color: 'text.secondary' }}>{change.oldValue}</Box>
+  const added = <Box component="span" sx={value}>{change.newValue}</Box>
+  if (change.oldValue === null) return <Box><StatusTag>{t('added')}</StatusTag>{added}</Box>
+  if (change.newValue === null) return <Box><StatusTag>{t('removed')}</StatusTag>{removed}</Box>
+  return <Box>{removed}{added}</Box>
 }
 
 export default function HistoryPage() {
   const { api } = useShell()
-  const { t } = useI18n()
+  const { t, language } = useI18n()
+  const name = (culture: string) => languageName(culture, language)
   const [query, setQuery] = useQuery()
   const queryKey = JSON.stringify(query)
   // Reloads when the query in the address changes.
@@ -76,9 +84,10 @@ export default function HistoryPage() {
   }
 
   const undo = (change: Change) => confirm({
+    title: t('undoQuestion'),
     message: change.oldValue === null
-      ? t('undoAddedQuestion', { key: change.key, culture: change.culture })
-      : t('undoQuestion', { key: change.key, culture: change.culture, value: short(change.oldValue) }),
+      ? t('undoAddedText', { key: change.key, culture: name(change.culture) })
+      : t('undoText', { key: change.key, culture: name(change.culture), value: short(change.oldValue) }),
     action: t('undo'),
     run: async () => {
       setMessage([])
@@ -88,7 +97,10 @@ export default function HistoryPage() {
         setMessage([t('undone')])
         await reload()
       } catch (e) {
-        setErrors(errorMessages(e, t))
+        // 409: the translation was changed again since; nothing was undone.
+        setErrors(e instanceof ApiError && e.status === 409
+          ? [t('undoChangedSince', { key: change.key, culture: name(change.culture) })]
+          : errorMessages(e, t))
       }
     },
   })
@@ -99,20 +111,20 @@ export default function HistoryPage() {
 
   return (
     <>
-      <PageHeader title={t('history')} />
+      <PageHeader title={t('history')} subtitle={t('historyLead')} />
       <PageBody>
         <Messages severity="success" messages={message} onClose={() => setMessage([])} />
         <Messages severity="error" messages={errors} onClose={() => setErrors([])} />
-        <Loaded data={data} error={error}>
+        <Loaded data={data} error={error} retry={reload}>
           {(h) => (
             <>
-              <Box component="form" role="search" onSubmit={submit} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'flex-end' }}>
+              <Box component="form" role="search" onSubmit={submit} sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'flex-end', pt: 1, '& .MuiOutlinedInput-root': { bgcolor: 'background.paper' } }}>
                 <TextField {...field} label={t('key')} placeholder={t('partOfAKey')} value={draft.key ?? ''} autoComplete="off"
                   onChange={(e) => setDraft({ ...draft, key: e.target.value })} sx={{ flex: '2 1 200px' }} />
                 <TextField {...selectField} select label={t('language')} value={draft.culture ?? ''}
                   onChange={(e) => setDraft({ ...draft, culture: e.target.value })} sx={{ flex: '1 1 130px' }}>
                   <MenuItem value="">{t('all')}</MenuItem>
-                  {h.cultures.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                  {h.cultures.map((c) => <MenuItem key={c} value={c}>{name(c)}</MenuItem>)}
                 </TextField>
                 <TextField {...selectField} select label={t('changedBy')} value={draft.userId ?? ''}
                   onChange={(e) => setDraft({ ...draft, userId: e.target.value })} sx={{ flex: '1 1 130px' }}>
@@ -124,53 +136,40 @@ export default function HistoryPage() {
                 <TextField {...field} type="date" label={t('toUtc')} value={draft.to ?? ''}
                   onChange={(e) => setDraft({ ...draft, to: e.target.value })} sx={{ flex: '1 1 130px' }} />
                 <Stack direction="row" spacing={1}>
-                  <Button type="submit" variant="contained">{t('filter')}</Button>
-                  {filtered && <Button onClick={() => setQuery({})}>{t('clear')}</Button>}
+                  <Button type="submit" variant="outlined" color="inherit">{t('filter')}</Button>
+                  {filtered && <Button color="inherit" onClick={() => setQuery({})}>{t('clear')}</Button>}
                 </Stack>
               </Box>
 
-              <Panel padded={false}>
+              <Section flush>
                 {h.changes.length === 0 ? (
-                  <Box sx={{ p: 5, textAlign: 'center', color: 'text.secondary' }}>
-                    <HistoryIcon sx={{ fontSize: 28, color: 'text.disabled', mb: 1 }} />
-                    <Typography sx={{ fontSize: '0.85rem' }}>{filtered ? t('noMatchingChanges') : t('noChangesYet')}</Typography>
-                  </Box>
+                  filtered
+                    ? <EmptyState title={t('noMatchingChanges')} action={<Button variant="outlined" color="inherit" onClick={() => setQuery({})}>{t('clear')}</Button>} />
+                    : <EmptyState title={t('noChangesYet')} text={t('noChangesText')} />
                 ) : (
-                  <Box sx={{ overflowX: 'auto' }}>
-                    <Table size="small" sx={{ '& td, & th': { fontSize: '0.8rem' } }}>
-                      <TableHead>
-                        <TableRow>
-                          <TableCell>{t('translation')}</TableCell>
-                          <TableCell>{t('change')}</TableCell>
-                          <TableCell>{t('by')}</TableCell>
-                          <TableCell>{t('when')}</TableCell>
-                          <TableCell><Box component="span" sx={visuallyHidden}>{t('actions')}</Box></TableCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        {h.changes.map((c) => (
-                          <TableRow key={c.id} hover data-testid="change">
-                            <TableCell>
-                              <Link component="button" type="button" underline="hover" color="inherit" sx={{ fontWeight: 600, textAlign: 'left' }}
-                                onClick={() => setQuery({ key: c.key })}>{c.key}</Link>
-                              <Typography sx={{ fontSize: '0.72rem', color: 'text.disabled' }}>{c.culture}</Typography>
-                            </TableCell>
-                            <TableCell sx={{ maxWidth: 420 }}><ChangeCell change={c} /></TableCell>
-                            <TableCell>{c.userName}</TableCell>
-                            <TableCell sx={{ whiteSpace: 'nowrap', color: 'text.secondary' }}><Time value={c.changedAt} /></TableCell>
-                            <TableCell align="right"><Button size="small" variant="outlined" onClick={() => undo(c)}>{t('undo')}</Button></TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
+                  <Box sx={listSx}>
+                    <ListHead columns={COLUMNS} names={[t('translation'), t('change'), t('by'), t('when'), '']} />
+                    {h.changes.map((c) => (
+                      <Box key={c.id} data-testid="change" sx={{ ...columnsSx(COLUMNS), fontSize: '0.875rem' }}>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Link component="button" type="button" underline="hover" color="inherit" sx={{ fontWeight: 500, fontSize: 'inherit', textAlign: 'left', overflowWrap: 'anywhere' }}
+                            onClick={() => setQuery({ key: c.key })}>{c.key}</Link>
+                          <Typography color="textSecondary" sx={{ fontSize: '0.8125rem' }}>{name(c.culture)}</Typography>
+                        </Box>
+                        <ChangeCell change={c} />
+                        <Box sx={{ overflowWrap: 'anywhere' }}>{c.userName}</Box>
+                        <Box sx={{ color: 'text.secondary' }}><Time value={c.changedAt} /></Box>
+                        <Box sx={{ [wideList]: { textAlign: 'right' } }}><Button variant="outlined" color="inherit" onClick={() => undo(c)}>{t('undo')}</Button></Box>
+                      </Box>
+                    ))}
                   </Box>
                 )}
-              </Panel>
+              </Section>
 
               {(query.before !== undefined || h.olderThan !== null) && (
                 <Stack direction="row" spacing={1} sx={{ justifyContent: 'center' }}>
-                  {query.before !== undefined && <Button variant="outlined" onClick={() => setQuery({ ...query, before: undefined })}>{t('newest')}</Button>}
-                  {h.olderThan !== null && <Button variant="outlined" onClick={() => setQuery({ ...query, before: h.olderThan! })}>{t('olderChanges')}</Button>}
+                  {query.before !== undefined && <Button variant="outlined" color="inherit" onClick={() => setQuery({ ...query, before: undefined })}>{t('newest')}</Button>}
+                  {h.olderThan !== null && <Button variant="outlined" color="inherit" onClick={() => setQuery({ ...query, before: h.olderThan! })}>{t('olderChanges')}</Button>}
                 </Stack>
               )}
             </>
@@ -181,5 +180,3 @@ export default function HistoryPage() {
     </>
   )
 }
-
-const visuallyHidden = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' } as const

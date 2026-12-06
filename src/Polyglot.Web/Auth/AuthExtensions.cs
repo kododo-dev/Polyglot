@@ -19,6 +19,9 @@ public static class PolyglotPolicies
 
 public static class PrincipalFactory
 {
+    /// <summary>The claim with <see cref="User.SecurityStamp"/> as it was at sign-in.</summary>
+    public const string SecurityStampClaim = "security_stamp";
+
     public static ClaimsPrincipal Create(User user, string scheme)
     {
         var identity = new ClaimsIdentity(
@@ -27,6 +30,7 @@ public static class PrincipalFactory
                 new Claim(ClaimTypes.Name, user.Username),
                 new Claim("display_name", user.DisplayName),
                 new Claim(ClaimTypes.Role, user.Role.ToString()),
+                new Claim(SecurityStampClaim, user.SecurityStamp),
             ],
             scheme, ClaimTypes.Name, ClaimTypes.Role);
 
@@ -55,6 +59,10 @@ public static class AuthExtensions
             .SetApplicationName("Polyglot")
             .PersistKeysToDbContext<AppDbContext>();
 
+        services.AddHttpContextAccessor();
+
+        services.AddScoped<Pages.Shared.PageTexts>();
+
         services.AddRazorPages();
 
         var authentication = services.AddAuthentication(CookieScheme);
@@ -72,7 +80,7 @@ public static class AuthExtensions
             o.Events.OnRedirectToLogin = ctx => RedirectOrStatus(ctx, StatusCodes.Status401Unauthorized);
             o.Events.OnRedirectToAccessDenied = ctx => RedirectOrStatus(ctx, StatusCodes.Status403Forbidden);
 
-            // Role changes and disabling a user take effect on the next request.
+            // Role changes, disabling a user and a new password take effect on the next request.
             o.Events.OnValidatePrincipal = async ctx =>
             {
                 var idClaim = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -81,7 +89,10 @@ public static class AuthExtensions
                     ? await users.FindByIdAsync(id, ctx.HttpContext.RequestAborted)
                     : null;
 
-                if (user is null || user.IsDisabled)
+                // A cookie from before the stamp existed has no claim, which matches the empty stamp of a user whose
+                // password has not changed since.
+                var stamp = ctx.Principal?.FindFirstValue(PrincipalFactory.SecurityStampClaim) ?? "";
+                if (user is null || user.IsDisabled || !string.Equals(stamp, user.SecurityStamp, StringComparison.Ordinal))
                 {
                     ctx.RejectPrincipal();
                     await ctx.HttpContext.SignOutAsync(CookieScheme);
@@ -108,7 +119,7 @@ public static class AuthExtensions
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             o.AddPolicy(LoginRateLimitPolicy, ctx => ctx.Request.Method == HttpMethods.Post
                 ? RateLimitPartition.GetFixedWindowLimiter(
-                    ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                    ClientAddress.PartitionKey(ctx.Connection.RemoteIpAddress),
                     _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = auth.LoginAttemptsPerMinute,

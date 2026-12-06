@@ -84,7 +84,8 @@ async function confirm(page, action) {
 
   await page.locator('nav').getByText('Translations').click();
   record('the editor opens in the same panel', (await visible(page.getByRole('heading', { name: 'All' }))) && page.url().includes('#/translations/'), page.url());
-  record('the menu stays the same in the editor', (await menuOf(page)).join(',') === menu, (await menuOf(page)).join(','));
+  const visibleNames = await menuOf(page);
+  record('the menu keeps its pages in the editor, with its own menu below', menu.split(',').every((name) => visibleNames.includes(name)), (await menuOf(page)).join(','));
 
   await page.locator('nav').getByText('History').click();
   await visible(heading(page, 'History'));
@@ -116,12 +117,12 @@ async function confirm(page, action) {
   await page.getByRole('menuitem', { name: 'Polski' }).click();
   record("Polyglot's pages follow the shell's language", await visible(heading(page, 'Konto')));
   await page.getByRole('button', { name: 'Ciemny motyw' }).click();
-  await page.locator('nav').getByText('Overview').click();
+  await page.locator('nav').getByText('Przegląd').click();
   record('the language stays across pages', await visible(heading(page, 'Przegląd')));
 
   await page.getByRole('button', { name: 'Wyloguj' }).click();
   await page.waitForURL(/\/login/);
-  record('sign-out goes to the sign-in page', await visible(page.getByRole('button', { name: 'Try the demo' })));
+  record('sign-out goes to the sign-in page, in the language of the panel', await visible(page.getByRole('button', { name: 'Wypróbuj demo' })));
   record('the sign-in page keeps the theme chosen in the panel', (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark');
   record('no errors (admin)', errors.length === 0, errors.join(' | '));
   await context.close();
@@ -142,6 +143,6 @@ async function confirm(page, action) {
 }
 
 await browser.close();
-for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` — ${r.detail}` : ''}`);
+for (const r of results) console.log(`${r.ok ? 'ok  ' : 'FAIL'} ${r.name}${r.detail ? ` (${r.detail})` : ''}`);
 console.log(`\n${which} ${base}: ${results.filter((r) => r.ok).length}/${results.length} ok`);
 process.exit(results.every((r) => r.ok) ? 0 : 1);

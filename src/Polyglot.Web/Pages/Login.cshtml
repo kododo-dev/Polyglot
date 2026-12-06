@@ -2,40 +2,39 @@
 @model LoginModel
 @using Kododo.Polyglot.Web.Pages.Shared
 @{
-    ViewData["Title"] = "Sign in";
+    ViewData["Title"] = T["Sign in"];
 }
 <div class="auth-card">
-    <partial name="_ThemeToggle" />
-    <span class="brand">Polyglot</span>
-    <p class="lead">Sign in to manage translations.</p>
+    <div class="top"><h1>Polyglot</h1><partial name="_ThemeToggle" /></div>
+    <p class="lead">@T["Sign in to manage translations."]</p>
 
     @if (Model.Error is not null)
     {
-        <div class="alert alert-error" role="alert">@Icons.Get("alert")<div><p>@Model.Error</p></div></div>
+        <div class="alert alert-error" role="alert">@Icons.Get("alert")<div><p>@T[Model.Error]</p></div></div>
     }
 
     @if (Model.Demo.Enabled)
     {
-        <div class="alert alert-warn" role="status">@Icons.Get("info")<div><p>@Model.Demo.Notice</p></div></div>
+        <div class="alert" role="status">@Icons.Get("info")<div><p>@T[Model.Demo.Notice]</p></div></div>
         <form method="post" asp-page-handler="Demo" asp-route-returnUrl="@Model.ReturnUrl">
-            <button class="btn btn-primary btn-block" type="submit">Try the demo</button>
+            <button class="btn btn-primary" type="submit">@T["Try the demo"]</button>
         </form>
-        <p class="hint demo-credentials">Or sign in below as <code>@Model.Demo.Username</code> with the password <code>@Model.Demo.Password</code>.</p>
-        <div class="divider">or</div>
+        <p class="hint">@T["Or sign in below. User name: {0}, password: {1}.", Model.Demo.Username, Model.Demo.Password]</p>
+        <div class="divider">@T["or"]</div>
     }
 
     @if (Model.LocalEnabled)
     {
         <form class="form" method="post" asp-route-returnUrl="@Model.ReturnUrl">
             <div class="field">
-                <label for="username">Username</label>
+                <label for="username">@T["Username"]</label>
                 <input id="username" type="text" asp-for="Username" autocomplete="username" autofocus required>
             </div>
             <div class="field">
-                <label for="password">Password</label>
+                <label for="password">@T["Password"]</label>
                 <input id="password" type="password" asp-for="Password" autocomplete="current-password" required>
             </div>
-            <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+            <button class="@(Model.Demo.Enabled ? "btn" : "btn btn-primary")" type="submit">@T["Sign in"]</button>
         </form>
     }
 
@@ -43,8 +42,8 @@
     {
         @if (Model.LocalEnabled)
         {
-            <div class="divider">or</div>
+            <div class="divider">@T["or"]</div>
         }
-        <a class="btn btn-block" asp-page-handler="Oidc" asp-route-returnUrl="@Model.ReturnUrl">@Icons.Get("lock") Continue with @Model.OidcName</a>
+        <a class="btn" asp-page-handler="Oidc" asp-route-returnUrl="@Model.ReturnUrl">@Icons.Get("lock") @T["Continue with {0}", Model.OidcName]</a>
     }
 </div>

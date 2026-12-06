@@ -24,4 +24,14 @@
     <RootNamespace>Kododo.$(MSBuildProjectName)</RootNamespace>
   </PropertyGroup>
 
+  <!--
+    Polyglot builds against Kododo.Way.Shell and CultureWay from NuGet; -p:UseLocalWayShell=true builds against the sources
+    checked out next to this repository (../WayShell, ../CultureWay), to work on all of them at once.
+  -->
+  <PropertyGroup>
+    <UseLocalWayShell Condition="'$(UseLocalWayShell)' == ''">false</UseLocalWayShell>
+    <WayShellSource Condition="'$(WayShellSource)' == ''">$(MSBuildThisFileDirectory)..\..\WayShell\src</WayShellSource>
+    <CultureWaySource Condition="'$(CultureWaySource)' == ''">$(MSBuildThisFileDirectory)..\..\CultureWay\src</CultureWaySource>
+  </PropertyGroup>
+
 </Project>

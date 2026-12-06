@@ -10,7 +10,7 @@
     const dark = root.dataset.theme === 'dark';
     button.querySelector('[data-icon="sun"]').hidden = !dark;
     button.querySelector('[data-icon="moon"]').hidden = dark;
-    button.title = dark ? 'Switch to light mode' : 'Switch to dark mode';
+    button.title = dark ? button.dataset.light : button.dataset.dark;
     button.setAttribute('aria-label', button.title);
   });
   syncToggles();

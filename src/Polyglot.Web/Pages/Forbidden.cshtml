@@ -1,17 +1,16 @@
 @page "/forbidden"
 @using Kododo.Polyglot.Web.Pages.Shared
 @{
-    ViewData["Title"] = "Access denied";
+    ViewData["Title"] = T["Access denied"];
 }
 <div class="auth-card">
-    <partial name="_ThemeToggle" />
-    <span class="brand">Polyglot</span>
+    <div class="top"><h1>Polyglot</h1><partial name="_ThemeToggle" /></div>
     <div class="alert alert-warn" role="status">
         @Icons.Get("lock")
         <div>
-            <p><strong>Your account is not allowed to open this page.</strong></p>
-            <p>Ask an administrator to change your role.</p>
+            <p>@T["Your account is not allowed to open this page."]</p>
+            <p>@T["Ask an administrator to change your role."]</p>
         </div>
     </div>
-    <a class="btn btn-block" href="~/">Back to Polyglot</a>
+    <a class="btn" href="~/">@T["Back to Polyglot"]</a>
 </div>

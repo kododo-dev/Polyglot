@@ -14,6 +14,6 @@ export default function App({ wayId }: WayProps) {
     case 'users': return <UsersPage />
     case 'api-keys': return <ApiKeysPage />
     case 'account': return <AccountPage />
-    default: return <Alert severity="warning" sx={{ m: 3 }}>Polyglot has no page “{wayId}”.</Alert>
+    default: return <Alert severity="warning" sx={{ m: 3 }}>Polyglot has no page "{wayId}".</Alert>
   }
 }

@@ -20,6 +20,13 @@ public sealed class PolyglotOptions
     /// <summary>Optional path base when the app is served under a sub-path behind a reverse proxy.</summary>
     public string PathBase { get; set; } = "";
 
+    /// <summary>
+    /// Comma-separated addresses or networks (CIDR) of the reverse proxies in front of the instance, e.g.
+    /// <c>172.16.0.0/12</c>. Their <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> headers are used; without
+    /// this setting the headers are ignored.
+    /// </summary>
+    public string TrustedProxies { get; set; } = "";
+
     public string[] GetCultures()
     {
         var cultures = Cultures

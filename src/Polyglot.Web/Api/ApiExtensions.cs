@@ -30,6 +30,7 @@ public static class ApiExtensions
 
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<TranslationSnapshots>();
+        services.AddSingleton(new ApiKeyRateLimiter(api.RequestsPerMinute));
 
         if (api.OpenApi.Enabled)
             services.AddPolyglotOpenApi();
@@ -45,7 +46,7 @@ public static class ApiExtensions
 
         services.AddRateLimiter(o =>
         {
-            o.AddPolicy(RateLimitPolicy, ctx => Partition(ctx, api.RequestsPerMinute));
+            o.AddPolicy(RateLimitPolicy, ctx => AddressPartition(ctx, api.RequestsPerMinutePerAddress));
 
             // Only the delivery API answers in problem+json; a rejected form post stays a bare 429.
             o.OnRejected = async (ctx, ct) =>
@@ -53,13 +54,8 @@ public static class ApiExtensions
                 if (!ctx.HttpContext.Request.Path.StartsWithSegments(BasePath))
                     return;
 
-                if (ctx.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
-                    ctx.HttpContext.Response.Headers.RetryAfter =
-                        ((int)retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
-
-                await ApiProblems.WriteAsync(
-                    ctx.HttpContext, StatusCodes.Status429TooManyRequests, ApiProblems.RateLimited,
-                    "Too many requests", "Slow down, or ask an administrator to raise the limit for this key.");
+                await WriteRateLimitedAsync(ctx.HttpContext, ctx.Lease,
+                    "Too many requests from this address. Slow down.");
             };
         });
 
@@ -69,9 +65,12 @@ public static class ApiExtensions
     /// <summary>Maps the read-only delivery API. Requires <see cref="AuthExtensions.AddPolyglotAuth"/>.</summary>
     public static RouteGroupBuilder MapPolyglotApi(this WebApplication app)
     {
+        // Two limits: per client address in the rate limiter middleware, before the key is checked (so random keys
+        // cannot get around it nor each cost a database query), then per key, once the key is authenticated.
         var group = app.MapGroup(BasePath)
             .RequireAuthorization(ApiPolicies.Read)
             .RequireRateLimiting(RateLimitPolicy)
+            .AddEndpointFilter(LimitPerKeyAsync)
             .WithTags(ApiOpenApi.Tag)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -183,21 +182,59 @@ public static class ApiExtensions
     private static IResult Problem(int statusCode, string type, string title, string detail)
         => Results.Problem(detail: detail, statusCode: statusCode, title: title, type: type);
 
-    // Partitioned by the key identifier taken straight from the header rather than from the
-    // authenticated principal, so that a flood of invalid keys is bounded as well.
-    private static RateLimitPartition<string> Partition(HttpContext ctx, int requestsPerMinute)
+    /// <summary>
+    /// The per-address budget of the delivery API, counted before the key is checked. IPv6 clients are counted per /64
+    /// network (see <see cref="ClientAddress.PartitionKey"/>).
+    /// </summary>
+    public static RateLimitPartition<string> AddressPartition(HttpContext ctx, int requestsPerMinute)
+        => RateLimitPartition.GetFixedWindowLimiter(
+            "ip:" + ClientAddress.PartitionKey(ctx.Connection.RemoteIpAddress),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = requestsPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            });
+
+    // Runs after authorization, so the key id comes from a key that was checked, never from the raw header.
+    private static async ValueTask<object?> LimitPerKeyAsync(EndpointFilterInvocationContext ctx, EndpointFilterDelegate next)
     {
-        var token = ctx.Request.Headers[ApiKeyAuthenticationHandler.HeaderName].ToString();
+        var http = ctx.HttpContext;
+        var keyId = http.User.FindFirst(ApiKeyAuthenticationHandler.KeyIdClaimType)?.Value;
+        if (keyId is null)
+            return await next(ctx);
 
-        var partition = ApiKeyService.TryParse(token, out var keyId, out _)
-            ? "key:" + keyId
-            : "ip:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+        using var lease = http.RequestServices.GetRequiredService<ApiKeyRateLimiter>().AttemptAcquire(keyId);
+        if (lease.IsAcquired)
+            return await next(ctx);
 
-        return RateLimitPartition.GetFixedWindowLimiter(partition, _ => new FixedWindowRateLimiterOptions
+        await WriteRateLimitedAsync(http, lease,
+            "Slow down, or ask an administrator to raise the limit for this key.");
+        return Results.Empty;
+    }
+
+    private static Task WriteRateLimitedAsync(HttpContext http, RateLimitLease lease, string detail)
+    {
+        if (lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            http.Response.Headers.RetryAfter = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+
+        return ApiProblems.WriteAsync(
+            http, StatusCodes.Status429TooManyRequests, ApiProblems.RateLimited, "Too many requests", detail);
+    }
+}
+
+/// <summary>The per-key budget of the delivery API: <see cref="ApiOptions.RequestsPerMinute"/> for each authenticated key.</summary>
+public sealed class ApiKeyRateLimiter(int requestsPerMinute) : IDisposable
+{
+    private readonly PartitionedRateLimiter<string> _limiter = PartitionedRateLimiter.Create<string, string>(
+        keyId => RateLimitPartition.GetFixedWindowLimiter("key:" + keyId, _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = requestsPerMinute,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0,
-        });
-    }
+        }));
+
+    public RateLimitLease AttemptAcquire(string keyId) => _limiter.AttemptAcquire(keyId);
+
+    public void Dispose() => _limiter.Dispose();
 }

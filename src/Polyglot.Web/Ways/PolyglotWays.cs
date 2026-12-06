@@ -6,6 +6,7 @@ using Kododo.Polyglot.Web.Data;
 using Kododo.Polyglot.Web.Demo;
 using Kododo.Polyglot.Web.History;
 using Kododo.Way.Shell;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Kododo.Polyglot.Web.Ways;
@@ -27,7 +28,7 @@ public static class PolyglotWays
     /// <summary>The overview, before the editor in the panel's menu.</summary>
     public static void MapOverviewWay(this IEndpointRouteBuilder app)
     {
-        var group = app.MapWay(Module(Overview, "Overview", "home"), $"/{Overview}")
+        var group = app.MapWay(Module(Overview, "Overview", "Przegląd", "home"), $"/{Overview}")
             .RequireAuthorization(PolyglotPolicies.Admin);
         group.MapPost("/api/Overview", GetOverview);
     }
@@ -35,12 +36,12 @@ public static class PolyglotWays
     /// <summary>History, users, API keys and the account page, after the editor in the panel's menu.</summary>
     public static void MapAdminWays(this IEndpointRouteBuilder app)
     {
-        var history = app.MapWay(Module(History, "History", "history"), $"/{History}")
+        var history = app.MapWay(Module(History, "History", "Historia", "history"), $"/{History}")
             .RequireAuthorization(PolyglotPolicies.Editor);
         history.MapPost("/api/History", GetHistory);
         history.MapPost("/api/Undo", Undo);
 
-        var users = app.MapWay(Module(Users, "Users", "people"), $"/{Users}")
+        var users = app.MapWay(Module(Users, "Users", "Użytkownicy", "people"), $"/{Users}")
             .RequireAuthorization(PolyglotPolicies.Admin);
         users.MapPost("/api/Users", GetUsers);
         // Users and passwords stay as they are in the demo, for the next visitor.
@@ -50,7 +51,7 @@ public static class PolyglotWays
         userChanges.MapPost("/SetDisabled", SetDisabled);
         userChanges.MapPost("/ResetPassword", ResetPassword);
 
-        var keys = app.MapWay(Module(ApiKeys, "API keys", "key"), $"/{ApiKeys}")
+        var keys = app.MapWay(Module(ApiKeys, "API keys", "Klucze API", "key"), $"/{ApiKeys}")
             .RequireAuthorization(PolyglotPolicies.Admin);
         keys.MapPost("/api/ApiKeys", GetApiKeys);
         keys.MapPost("/api/CreateKey", CreateKey);
@@ -58,14 +59,19 @@ public static class PolyglotWays
         keys.MapPost("/api/DeleteKey", DeleteKey);
 
         // Not in the menu: the user's name at the bottom of it links here.
-        var account = app.MapWay(Module(Account, "Account", "people", hidden: true), $"/{Account}")
+        var account = app.MapWay(Module(Account, "Account", "Konto", "people", hidden: true), $"/{Account}")
             .RequireAuthorization();
         account.MapPost("/api/Account", GetAccount);
         account.MapPost("/api/ChangePassword", ChangePassword).AddEndpointFilter(DemoReadOnly);
     }
 
-    private static WayModule Module(string id, string name, string icon, bool hidden = false) =>
-        new(id, name, typeof(PolyglotWays).Assembly, ResourceRoot) { Icon = icon, IsHidden = hidden };
+    private static WayModule Module(string id, string name, string polish, string icon, bool hidden = false) =>
+        new(id, name, typeof(PolyglotWays).Assembly, ResourceRoot) 
+        {
+            Icon = icon,
+            IsHidden = hidden,
+            Names = new Dictionary<string, string> { ["pl"] = polish },
+        };
 
     // Overview
 
@@ -129,8 +135,14 @@ public static class PolyglotWays
             [.. users.Select(u => new HistoryUserDto(u.Id, u.Name))]);
     }
 
-    private static async Task<IResult> Undo(IdRequest request, TranslationHistory history, HttpContext ctx) =>
-        Outcome(await history.UndoAsync(request.Id, ctx.RequestAborted));
+    // 409 when the translation was changed again since, which the module explains in the user's language.
+    private static async Task<IResult> Undo(IdRequest request, TranslationHistory history, HttpContext ctx)
+    {
+        var result = await history.UndoAsync(request.Id, ctx.RequestAborted);
+        return result.ChangedSince
+            ? Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "Changed since", detail: result.Errors[0])
+            : Outcome(result.Errors);
+    }
 
     // Users
 
@@ -177,8 +189,23 @@ public static class PolyglotWays
             ? Outcome(["You cannot disable your own account. Ask another administrator."])
             : Outcome(await users.SetDisabledAsync(request.Id, request.Disabled, ctx.RequestAborted));
 
-    private static async Task<IResult> ResetPassword(ResetPasswordRequest request, UserService users, HttpContext ctx) =>
-        Outcome(await users.SetPasswordAsync(request.Id, request.NewPassword ?? "", ctx.RequestAborted));
+    private static async Task<IResult> ResetPassword(ResetPasswordRequest request, UserService users, HttpContext ctx)
+    {
+        var errors = await users.SetPasswordAsync(request.Id, request.NewPassword ?? "", ctx.RequestAborted);
+        if (errors.Length == 0 && request.Id == CurrentUserId(ctx))
+            await SignInAgainAsync(request.Id, users, ctx);
+        return Outcome(errors);
+    }
+
+    /// <summary>
+    /// A new password ends every session of the user (<see cref="User.SecurityStamp"/>); the one that set it stays
+    /// signed in with a cookie carrying the new stamp.
+    /// </summary>
+    private static async Task SignInAgainAsync(Guid id, UserService users, HttpContext ctx)
+    {
+        if (await users.FindByIdAsync(id, ctx.RequestAborted) is { } user)
+            await ctx.SignInAsync(AuthExtensions.CookieScheme, PrincipalFactory.Create(user, AuthExtensions.CookieScheme));
+    }
 
     // API keys
 
@@ -262,10 +289,16 @@ public static class PolyglotWays
                 demo.Enabled, UserService.MinPasswordLength))
             : Results.Forbid();
 
-    private static async Task<IResult> ChangePassword(ChangePasswordRequest request, UserService users, HttpContext ctx) =>
-        CurrentUserId(ctx) is { } id
-            ? Outcome(await users.ChangePasswordAsync(id, request.CurrentPassword ?? "", request.NewPassword ?? "", ctx.RequestAborted))
-            : Results.Forbid();
+    private static async Task<IResult> ChangePassword(ChangePasswordRequest request, UserService users, HttpContext ctx)
+    {
+        if (CurrentUserId(ctx) is not { } id)
+            return Results.Forbid();
+
+        var errors = await users.ChangePasswordAsync(id, request.CurrentPassword ?? "", request.NewPassword ?? "", ctx.RequestAborted);
+        if (errors.Length == 0)
+            await SignInAgainAsync(id, users, ctx);
+        return Outcome(errors);
+    }
 
     // Shared
 

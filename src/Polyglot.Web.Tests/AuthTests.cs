@@ -412,6 +412,59 @@ public sealed partial class AuthTests(PostgresFixture postgres) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task PasswordChange_EndsTheOtherSessions_AndKeepsTheCurrentOne()
+    {
+        var factory = await CreateAppAsync();
+        await CreateUserAsync(factory, "gina", "gina-password-1", UserRole.Editor);
+        var here = NewClient(factory);
+        var elsewhere = NewClient(factory);
+        await LoginAsync(here, "gina", "gina-password-1");
+        await LoginAsync(elsewhere, "gina", "gina-password-1");
+
+        var change = await WayClient.PostAsync(here, "account", "ChangePassword",
+            new { currentPassword = "gina-password-1", newPassword = "gina-password-2" });
+
+        Assert.Equal(HttpStatusCode.NoContent, change.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await CallEditorApiAsync(here)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await CallEditorApiAsync(elsewhere)).StatusCode);
+    }
+
+    [Fact]
+    public async Task PasswordReset_ByAnAdministrator_EndsTheUsersSessions()
+    {
+        var factory = await CreateAppAsync();
+        var hana = await CreateUserAsync(factory, "hana", "hana-password-1", UserRole.Editor);
+        var client = NewClient(factory);
+        await LoginAsync(client, "hana", "hana-password-1");
+        var admin = NewClient(factory);
+        await LoginAsync(admin, "admin", AdminPassword);
+
+        var reset = await WayClient.PostAsync(admin, "users", "ResetPassword", new { id = hana.Id, newPassword = "hana-password-2" });
+
+        Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await CallEditorApiAsync(client)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await CallEditorApiAsync(admin)).StatusCode);
+    }
+
+    [Fact]
+    public async Task DisabledAndEnabledAgain_TheOldSessionStaysEnded()
+    {
+        var factory = await CreateAppAsync();
+        var ivo = await CreateUserAsync(factory, "ivo", "ivo-password-1", UserRole.Editor);
+        var client = NewClient(factory);
+        await LoginAsync(client, "ivo", "ivo-password-1");
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserService>();
+            await users.SetDisabledAsync(ivo.Id, true);
+            await users.SetDisabledAsync(ivo.Id, false);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await CallEditorApiAsync(client)).StatusCode);
+    }
+
+    [Fact]
     public async Task ExternalUsers_AreProvisionedOnceAndKeepTheirRole()
     {
         var factory = await CreateAppAsync();

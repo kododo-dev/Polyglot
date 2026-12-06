@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using Kododo.Polyglot.Web.Api;
 using Kododo.Polyglot.Web.Auth;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -227,11 +229,78 @@ public sealed class DeliveryApiTests(PostgresFixture postgres) : IAsyncLifetime
     [Fact]
     public async Task InvalidKeys_AreLimitedToo()
     {
-        var factory = await CreateAppAsync(("Polyglot:Api:RequestsPerMinute", "1"));
+        var factory = await CreateAppAsync(("Polyglot:Api:RequestsPerMinutePerAddress", "1"));
         var client = NewClient(factory, "pg_abcdefgh_0123456789012345678901234567890123456");
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/cultures")).StatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/api/v1/cultures")).StatusCode);
+    }
+
+    [Fact]
+    public async Task RandomKeyIds_DoNotGetAroundTheAddressLimit()
+    {
+        var factory = await CreateAppAsync(("Polyglot:Api:RequestsPerMinutePerAddress", "2"));
+
+        // A fresh, well-formed key id on every request: the limit counts the address, not the header.
+        var statuses = new List<HttpStatusCode>();
+        foreach (var keyId in new[] { "aaaaaaaa", "bbbbbbbb", "cccccccc" })
+            statuses.Add((await NewClient(factory, $"pg_{keyId}_{new string('A', 43)}").GetAsync("/api/v1/cultures")).StatusCode);
+
+        Assert.Equal([HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests], statuses);
+    }
+
+    /// <summary>Sets the connection's address from the X-Test-Client header, ahead of the app's own middleware.</summary>
+    private sealed class TestClientAddress : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use((ctx, nextMiddleware) =>
+            {
+                if (IPAddress.TryParse(ctx.Request.Headers["X-Test-Client"].ToString(), out var address))
+                    ctx.Connection.RemoteIpAddress = address;
+                return nextMiddleware(ctx);
+            });
+            next(app);
+        };
+    }
+
+    // Needs Docker (PostgreSQL); not run in the session that added it.
+    [Fact]
+    public async Task RandomKeysFromOneIPv6Network_AreLimitedTogether()
+    {
+        var factory = (await CreateAppAsync(("Polyglot:Api:RequestsPerMinutePerAddress", "2")))
+            .WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<IStartupFilter, TestClientAddress>()));
+        _factories.Add(factory);
+
+        // A new address of the same /64 and a new key id on every request.
+        var statuses = new List<HttpStatusCode>();
+        foreach (var (address, keyId) in new[] { ("2001:db8:1:2::1", "aaaaaaaa"), ("2001:db8:1:2::2", "bbbbbbbb"), ("2001:db8:1:2:ffff::3", "cccccccc") })
+        {
+            var client = NewClient(factory, $"pg_{keyId}_{new string('A', 43)}");
+            client.DefaultRequestHeaders.Add("X-Test-Client", address);
+            statuses.Add((await client.GetAsync("/api/v1/cultures")).StatusCode);
+        }
+
+        Assert.Equal([HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests], statuses);
+
+        var otherNetwork = NewClient(factory, $"pg_dddddddd_{new string('A', 43)}");
+        otherNetwork.DefaultRequestHeaders.Add("X-Test-Client", "2001:db8:1:3::1");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await otherNetwork.GetAsync("/api/v1/cultures")).StatusCode);
+    }
+
+    [Fact]
+    public async Task TheKeyLimit_CountsOnlyAuthenticatedRequestsOfThatKey()
+    {
+        var factory = await CreateAppAsync(("Polyglot:Api:RequestsPerMinute", "1"));
+        var key = await IssueKeyAsync(factory);
+        var keyId = key.Split('_')[1];
+
+        // Requests that name the key's id with a wrong secret do not use up the key's own budget.
+        var forged = NewClient(factory, $"pg_{keyId}_{new string('A', 43)}");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await forged.GetAsync("/api/v1/cultures")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await forged.GetAsync("/api/v1/cultures")).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await NewClient(factory, key).GetAsync("/api/v1/cultures")).StatusCode);
     }
 
     [Fact]

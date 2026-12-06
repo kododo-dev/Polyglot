@@ -7,8 +7,9 @@ namespace Kododo.Polyglot.Web.History;
 
 /// <summary>
 /// Wraps the translation store and records every value it adds, changes or removes, with the
-/// signed-in user. The editor sends all translations on every save, so each write is compared with
-/// what the store holds and only real differences are recorded.
+/// signed-in user. Each write is compared with what the store holds and only real differences are recorded.
+/// Every member of <see cref="IStore"/> is passed on, so the inner store's own implementations (such as the
+/// PostgreSQL transaction of <see cref="SaveAsync"/>) are used instead of the interface defaults.
 /// </summary>
 /// <remarks>
 /// The store and the history are separate writes: the store is written first, and if the history
@@ -43,7 +44,7 @@ public sealed class TranslationHistoryStore(
             var changes = new List<(string Key, string Culture, string? Old, string? New)>();
 
             // Last write wins per (key, culture), as in the store.
-            foreach (var t in translations.GroupBy(t => (t.Key, t.Culture)).Select(g => g.Last()))
+            foreach (var t in translations.GroupBy(t => (t.Key, t.Culture), PairComparer.Instance).Select(g => g.Last()))
             {
                 var old = before.GetValueOrDefault((t.Key, t.Culture));
                 if (old != t.Value)
@@ -66,12 +67,46 @@ public sealed class TranslationHistoryStore(
         {
             var before = await CurrentValuesAsync(cancellationToken);
             var changes = keys
-                .Distinct()
+                .Distinct(PairComparer.Instance)
                 .Where(before.ContainsKey)
                 .Select(k => (k.Key, k.Culture, (string?)before[k], (string?)null))
                 .ToList();
 
             await inner.DeleteAsync(keys, cancellationToken);
+            await RecordAsync(changes);
+        }
+        finally
+        {
+            _writes.Release();
+        }
+    }
+
+    public async Task SaveAsync(
+        IReadOnlyCollection<Translation> translations,
+        IReadOnlyCollection<(string Key, string Culture)> keysToDelete,
+        CancellationToken cancellationToken = default)
+    {
+        if (translations.Count == 0 && keysToDelete.Count == 0)
+            return;
+
+        await _writes.WaitAsync(cancellationToken);
+        try
+        {
+            var before = await CurrentValuesAsync(cancellationToken);
+
+            // The deletes go first and the writes after them, as in the store.
+            var after = new Dictionary<(string Key, string Culture), string>(before, PairComparer.Instance);
+            foreach (var key in keysToDelete)
+                after.Remove(key);
+            foreach (var t in translations)
+                after[(t.Key, t.Culture)] = t.Value;
+
+            var changes = before.Keys.Union(after.Keys, PairComparer.Instance)
+                .Select(k => (k.Key, k.Culture, Old: before.GetValueOrDefault(k), New: after.GetValueOrDefault(k)))
+                .Where(c => c.Old != c.New)
+                .ToList();
+
+            await inner.SaveAsync(translations, keysToDelete, cancellationToken);
             await RecordAsync(changes);
         }
         finally
@@ -89,6 +124,9 @@ public sealed class TranslationHistoryStore(
     public Task RemoveSupportedCultureAsync(string culture, CancellationToken cancellationToken = default)
         => inner.RemoveSupportedCultureAsync(culture, cancellationToken);
 
+    public Task<IReadOnlyList<string>> GetRemovedCulturesAsync(CancellationToken cancellationToken = default)
+        => inner.GetRemovedCulturesAsync(cancellationToken);
+
     public Task<string?> GetDefaultCultureAsync(CancellationToken cancellationToken = default)
         => inner.GetDefaultCultureAsync(cancellationToken);
 
@@ -98,10 +136,25 @@ public sealed class TranslationHistoryStore(
     private async Task<Dictionary<(string Key, string Culture), string>> CurrentValuesAsync(CancellationToken cancellationToken)
     {
         var all = await inner.GetAllAsync(cancellationToken);
-        var values = new Dictionary<(string Key, string Culture), string>(all.Count);
+        // Cultures ignoring case, as the PostgreSQL store compares them (lower(culture)): a write of pl-PL
+        // replaces the stored pl-pl. With both spellings stored, the first one counts, as in CultureWay's cache.
+        var values = new Dictionary<(string Key, string Culture), string>(all.Count, PairComparer.Instance);
         foreach (var t in all)
-            values[(t.Key, t.Culture)] = t.Value;
+            values.TryAdd((t.Key, t.Culture), t.Value);
         return values;
+    }
+
+    /// <summary>Compares (key, culture) pairs: keys exactly, cultures ignoring case.</summary>
+    internal sealed class PairComparer : IEqualityComparer<(string Key, string Culture)>
+    {
+        public static readonly PairComparer Instance = new();
+
+        public bool Equals((string Key, string Culture) x, (string Key, string Culture) y) =>
+            string.Equals(x.Key, y.Key, StringComparison.Ordinal) &&
+            string.Equals(x.Culture, y.Culture, StringComparison.OrdinalIgnoreCase);
+
+        public int GetHashCode((string Key, string Culture) obj) =>
+            HashCode.Combine(StringComparer.Ordinal.GetHashCode(obj.Key), StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Culture));
     }
 
     private async Task RecordAsync(List<(string Key, string Culture, string? Old, string? New)> changes)

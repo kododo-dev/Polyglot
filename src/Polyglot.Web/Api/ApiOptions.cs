@@ -11,8 +11,14 @@ public sealed class ApiOptions
     /// </summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>Requests allowed per key per minute. Requests without a usable key are counted per client address.</summary>
+    /// <summary>Requests allowed per key per minute, counted once the key is checked.</summary>
     public int RequestsPerMinute { get; set; } = 120;
+
+    /// <summary>
+    /// Requests allowed per client address per minute, counted before the key is checked, so that requests with
+    /// invalid or random keys are limited too. Every app behind one address shares it, whatever key it sends.
+    /// </summary>
+    public int RequestsPerMinutePerAddress { get; set; } = 600;
 
     /// <summary>
     /// How long one read of every translation is reused before the store is read again. An edit reaches
@@ -26,6 +32,8 @@ public sealed class ApiOptions
     {
         if (RequestsPerMinute <= 0)
             throw new InvalidOperationException("Polyglot__Api__RequestsPerMinute must be greater than zero.");
+        if (RequestsPerMinutePerAddress <= 0)
+            throw new InvalidOperationException("Polyglot__Api__RequestsPerMinutePerAddress must be greater than zero.");
         if (SnapshotCacheSeconds < 0)
             throw new InvalidOperationException("Polyglot__Api__SnapshotCacheSeconds must not be negative.");
     }

@@ -3,7 +3,7 @@
 }
 @* The pages outside the shell: sign-in and access denied. Everything else is a Way of the shell's panel. *@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="@T.Language">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,6 +17,18 @@
             if (theme !== 'light' && theme !== 'dark')
                 theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
             document.documentElement.dataset.theme = theme;
+        })();
+    </script>
+    <script>
+        // The language chosen in the panel (Way.Shell's key) is known to the server from the next request on.
+        (() => {
+            let language = null;
+            try { language = localStorage.getItem('way-shell:language'); } catch { }
+            if ((language !== 'pl' && language !== 'en') || language === document.documentElement.lang)
+                return;
+            document.cookie = '@PageTexts.Cookie=' + language + '; path=/; max-age=31536000; samesite=lax';
+            if (document.cookie.includes('@PageTexts.Cookie=' + language))
+                location.replace(location.href);
         })();
     </script>
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true">

@@ -12,11 +12,21 @@
         <EmbeddedResource Include="UI\dist\**\*" />
     </ItemGroup>
 
-    <ItemGroup>
+    <ItemGroup Condition="'$(UseLocalWayShell)' != 'true'">
         <PackageReference Include="Kododo.CultureWay" />
         <PackageReference Include="Kododo.CultureWay.UI" />
         <PackageReference Include="Kododo.Way.Shell" />
         <PackageReference Include="Kododo.CultureWay.PostgreSQL" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(UseLocalWayShell)' == 'true'">
+        <ProjectReference Include="$(CultureWaySource)\CultureWay\CultureWay.csproj" />
+        <ProjectReference Include="$(CultureWaySource)\CultureWay.UI\CultureWay.UI.csproj" />
+        <ProjectReference Include="$(WayShellSource)\Way.Shell\Way.Shell.csproj" />
+        <ProjectReference Include="$(CultureWaySource)\CultureWay.PostgreSQL\CultureWay.PostgreSQL.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
         <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
         <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
         <PackageReference Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" />

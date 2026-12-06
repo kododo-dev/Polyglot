@@ -61,7 +61,22 @@ if (auth.Enabled)
 if (apiEnabled)
     builder.Services.AddPolyglotApi(api);
 
+var forwardedHeaders = new ForwardedHeadersOptions();
+var behindProxy = ReverseProxy.TryConfigure(forwardedHeaders, polyglot.TrustedProxies);
+
 var app = builder.Build();
+
+// Before the forwarded headers are applied, as they are then gone from the request.
+var forwardedWarning = new UntrustedForwardedHeadersWarning(forwardedHeaders, behindProxy, app.Logger);
+app.Use((context, next) =>
+{
+    forwardedWarning.Check(context);
+    return next(context);
+});
+
+// First, so the sign-in and API rate limits count the client's address, never one a client made up.
+if (behindProxy)
+    app.UseForwardedHeaders(forwardedHeaders);
 
 if (!string.IsNullOrWhiteSpace(polyglot.PathBase))
 {

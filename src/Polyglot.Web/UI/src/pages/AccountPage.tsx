@@ -1,8 +1,8 @@
 import { useCallback, useState, type FormEvent } from 'react'
-import { Alert, Box, Button, Chip, Stack, TextField, Typography } from '@mui/material'
-import { PageHeader, useI18n, useShell } from '@kododo-dev/way-shell'
+import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material'
+import { PageHeader, Section, StatusTag, useI18n, useShell } from '@kododo-dev/way-shell'
 import type { Account } from '../api.ts'
-import { Loaded, Messages, PageBody, Panel } from '../shared.tsx'
+import { Loaded, Messages, PageBody } from '../shared.tsx'
 import { errorMessages, useLoad } from '../hooks.ts'
 
 function PasswordForm({ minLength }: { minLength: number }) {
@@ -32,7 +32,7 @@ function PasswordForm({ minLength }: { minLength: number }) {
   }
 
   return (
-    <Panel title={t('changePassword')}>
+    <Section title={t('changePassword')}>
       <Stack component="form" spacing={2} onSubmit={submit} sx={{ maxWidth: 380 }}>
         <Messages severity="success" messages={message} />
         <Messages severity="error" messages={errors} />
@@ -42,32 +42,29 @@ function PasswordForm({ minLength }: { minLength: number }) {
           helperText={t('passwordHint', { count: minLength })} slotProps={{ htmlInput: { minLength } }} onChange={(e) => setNext(e.target.value)} />
         <Box><Button type="submit" variant="contained" disabled={busy}>{t('changePassword')}</Button></Box>
       </Stack>
-    </Panel>
+    </Section>
   )
 }
 
 export default function AccountPage() {
   const { api } = useShell()
   const { t } = useI18n()
-  const { data, error } = useLoad(useCallback(() => api.post<Account>('Account'), [api]))
+  const { data, error, reload } = useLoad(useCallback(() => api.post<Account>('Account'), [api]))
 
   return (
     <>
       <PageHeader title={t('account')} />
       <PageBody>
-        <Loaded data={data} error={error}>
+        <Loaded data={data} error={error} retry={reload}>
           {(a) => (
             <>
-              {a.role === 'None' && <Alert severity="info"><strong>{t('noAccessYet')}</strong> {t('noAccessYetDetail')}</Alert>}
-              <Panel
-                title={a.displayName.trim() || a.username}
-                aside={<Chip size="small" color="primary" variant="outlined" label={a.role === 'None' ? t('noAccess') : t(`role${a.role}`)} />}
-              >
-                <Typography color="text.secondary" sx={{ fontSize: '0.85rem' }}>
-                  {t('signedInAs')} <code>{a.username}</code>{a.hasPassword ? '' : ` ${t('throughSso')}`}
+              {a.role === 'None' && <Alert severity="info">{t('noAccessYet')} {t('noAccessYetDetail')}</Alert>}
+              <Section title={a.displayName.trim() || a.username} actions={<StatusTag>{a.role === 'None' ? t('noAccess') : t(`role${a.role}`)}</StatusTag>}>
+                <Typography color="text.secondary" sx={{ fontSize: '0.875rem' }}>
+                  {t('signedInAs')} {a.username}{a.hasPassword ? '' : ` ${t('throughSso')}`}
                 </Typography>
-              </Panel>
-              {a.isDemo ? <Alert severity="warning">{t('passwordDemo')}</Alert> : a.hasPassword && <PasswordForm minLength={a.minPasswordLength} />}
+              </Section>
+              {a.isDemo ? <Alert severity="info">{t('passwordDemo')}</Alert> : a.hasPassword && <PasswordForm minLength={a.minPasswordLength} />}
             </>
           )}
         </Loaded>

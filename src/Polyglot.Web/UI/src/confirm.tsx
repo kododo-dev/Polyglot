@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
-import { useI18n } from '@kododo-dev/way-shell'
+import { ConfirmDialog } from '@kododo-dev/way-shell'
 
 export interface Confirmation {
-  message: string
+  /** The question. */
+  title: string
+  /** What happens. */
+  message?: string
   action: string
   danger?: boolean
   run(): Promise<void>
@@ -11,12 +13,10 @@ export interface Confirmation {
 
 /** Asks before an action that changes or removes something; `confirm` opens it. */
 export function useConfirm() {
-  const { t } = useI18n()
+  // Kept while the dialog closes, so its text does not disappear first.
   const [pending, setPending] = useState<Confirmation | null>(null)
+  const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const close = () => {
-    if (!busy) setPending(null)
-  }
   const ok = async () => {
     if (!pending) return
     setBusy(true)
@@ -24,22 +24,18 @@ export function useConfirm() {
       await pending.run()
     } finally {
       setBusy(false)
-      setPending(null)
+      setOpen(false)
     }
   }
   const dialog = (
-    <Dialog open={!!pending} onClose={close} maxWidth="xs" fullWidth>
-      <DialogTitle sx={{ fontSize: '0.95rem', fontWeight: 700 }}>{t('areYouSure')}</DialogTitle>
-      <DialogContent>
-        <Typography sx={{ fontSize: '0.85rem' }}>{pending?.message}</Typography>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={close} disabled={busy}>{t('cancel')}</Button>
-        <Button variant="contained" color={pending?.danger ? 'error' : 'primary'} onClick={ok} disabled={busy}>
-          {pending?.action}
-        </Button>
-      </DialogActions>
-    </Dialog>
+    <ConfirmDialog open={open} title={pending?.title ?? ''} confirm={pending?.action ?? ''} danger={pending?.danger} disabled={busy}
+      onConfirm={() => void ok()} onClose={() => { if (!busy) setOpen(false) }}>
+      {pending?.message}
+    </ConfirmDialog>
   )
-  return { confirm: setPending, dialog }
+  const confirm = (confirmation: Confirmation) => {
+    setPending(confirmation)
+    setOpen(true)
+  }
+  return { confirm, dialog }
 }

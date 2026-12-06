@@ -29,6 +29,14 @@ public sealed class User
 
     public bool IsDisabled { get; set; }
 
+    /// <summary>
+    /// Changes when the password is set or the account is disabled. A sign-in cookie carries the stamp it was issued
+    /// with, so every other session of the user ends on its next request. Empty for users created before the stamp.
+    /// </summary>
+    public string SecurityStamp { get; set; } = "";
+
+    public static string NewSecurityStamp() => Guid.NewGuid().ToString("N");
+
     public string? ExternalIssuer { get; set; }
 
     public string? ExternalSubject { get; set; }

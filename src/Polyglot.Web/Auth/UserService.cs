@@ -72,6 +72,7 @@ public sealed partial class UserService(AppDbContext db, IPasswordHasher<User> h
             NormalizedUsername = Normalize(username),
             DisplayName = string.IsNullOrWhiteSpace(displayName) ? username : displayName.Trim(),
             Role = role,
+            SecurityStamp = User.NewSecurityStamp(),
             CreatedAt = DateTimeOffset.UtcNow,
         };
         user.PasswordHash = hasher.HashPassword(user, password);
@@ -92,6 +93,8 @@ public sealed partial class UserService(AppDbContext db, IPasswordHasher<User> h
             return ["User not found."];
 
         user.PasswordHash = hasher.HashPassword(user, newPassword);
+        // Ends the user's other sessions; the caller signs the current one in again if it is the user's own.
+        user.SecurityStamp = User.NewSecurityStamp();
         await db.SaveChangesAsync(ct);
         return [];
     }
@@ -133,6 +136,8 @@ public sealed partial class UserService(AppDbContext db, IPasswordHasher<User> h
             return ["At least one active administrator is required."];
 
         user.IsDisabled = disabled;
+        if (disabled)
+            user.SecurityStamp = User.NewSecurityStamp();
         await db.SaveChangesAsync(ct);
         return [];
     }
@@ -160,6 +165,7 @@ public sealed partial class UserService(AppDbContext db, IPasswordHasher<User> h
                 DisplayName = string.IsNullOrWhiteSpace(displayName) ? username : displayName.Trim(),
                 ExternalIssuer = issuer,
                 ExternalSubject = subject,
+                SecurityStamp = User.NewSecurityStamp(),
                 CreatedAt = DateTimeOffset.UtcNow,
             };
             db.Users.Add(user);

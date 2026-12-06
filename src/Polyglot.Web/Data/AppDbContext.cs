@@ -30,6 +30,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(u => u.Role).HasConversion<string>().HasMaxLength(16);
             e.Property(u => u.ExternalIssuer).HasMaxLength(512);
             e.Property(u => u.ExternalSubject).HasMaxLength(256);
+            e.Property(u => u.SecurityStamp).HasMaxLength(64).IsRequired();
             e.HasIndex(u => u.NormalizedUsername).IsUnique();
             e.HasIndex(u => new { u.ExternalIssuer, u.ExternalSubject }).IsUnique();
         });

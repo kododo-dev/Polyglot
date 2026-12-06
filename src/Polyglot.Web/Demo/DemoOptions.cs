@@ -30,7 +30,9 @@ public sealed class DemoOptions
     public string ApiKey { get; set; } = DefaultApiKey;
 
     /// <summary>Shown at the top of every page. Say here how often the data is reset.</summary>
-    public string Notice { get; set; } =
+    public string Notice { get; set; } = DefaultNotice;
+
+    public const string DefaultNotice =
         "This is a public demo. Everything you change is visible to other visitors, and the data is reset regularly.";
 
     /// <summary>Whether this is the key the demo shows, which visitors may not disable or delete.</summary>

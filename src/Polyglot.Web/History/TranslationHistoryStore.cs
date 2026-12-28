@@ -81,6 +81,23 @@ public sealed class TranslationHistoryStore(
         }
     }
 
+    public async Task DeleteCultureAsync(string culture, CancellationToken cancellationToken = default)
+    {
+        await _writes.WaitAsync(cancellationToken);
+        try
+        {
+            var before = await CurrentValuesAsync(cancellationToken);
+            var changes = before.Where(pair => string.Equals(pair.Key.Culture, culture, StringComparison.OrdinalIgnoreCase))
+                .Select(pair => (pair.Key.Key, pair.Key.Culture, (string?)pair.Value, (string?)null)).ToList();
+            await inner.DeleteCultureAsync(culture, cancellationToken);
+            await RecordAsync(changes);
+        }
+        finally
+        {
+            _writes.Release();
+        }
+    }
+
     public async Task SaveAsync(
         IReadOnlyCollection<Translation> translations,
         IReadOnlyCollection<(string Key, string Culture)> keysToDelete,
@@ -202,5 +219,33 @@ public sealed class TranslationHistoryStore(
         if (items[ChangeSetItem] is not Guid id)
             items[ChangeSetItem] = id = Guid.CreateVersion7();
         return id;
+    }
+}
+
+// Compatibility with CultureWay 4.0.0-preview.1. The instance method takes precedence
+// when building against the newer store contract.
+internal static class LegacyCultureDeletion
+{
+    internal static async ValueTask<object?> InTransactionAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        if (!HttpMethods.IsPost(http.Request.Method) ||
+            !http.Request.Path.Value!.TrimEnd('/').EndsWith("/api/DeleteCulture", StringComparison.OrdinalIgnoreCase))
+            return await next(context);
+
+        using var scope = new System.Transactions.TransactionScope(System.Transactions.TransactionScopeAsyncFlowOption.Enabled);
+        var result = await next(context);
+        if (http.Response.StatusCode < 400) scope.Complete();
+        return result;
+    }
+
+    internal static async Task DeleteCultureAsync(this IStore store, string culture, CancellationToken cancellationToken)
+    {
+        using var scope = new System.Transactions.TransactionScope(System.Transactions.TransactionScopeAsyncFlowOption.Enabled);
+        var rows = await store.GetAllAsync(cancellationToken);
+        await store.DeleteAsync(rows.Where(t => string.Equals(t.Culture, culture, StringComparison.OrdinalIgnoreCase))
+            .Select(t => (t.Key, t.Culture)).ToArray(), cancellationToken);
+        await store.RemoveSupportedCultureAsync(culture, cancellationToken);
+        scope.Complete();
     }
 }

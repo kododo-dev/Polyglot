@@ -342,6 +342,32 @@ public sealed partial class HistoryTests(PostgresFixture postgres) : IAsyncLifet
     }
 
     [Fact]
+    public async Task FailedLanguageRemovalKeepsTranslationsAndHistory()
+    {
+        var factory = await CreateAppAsync();
+        var client = await SignInAsync(factory);
+        await SaveInEditorAsync(client, [("Keep.Key", "pl", "original")]);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE cultureway.removed_cultures ADD CONSTRAINT reject_pl CHECK (code <> 'pl')");
+
+        try
+        {
+            var response = await client.PostAsync("/translations/api/DeleteCulture",
+                new StringContent("""{"culture":"pl"}""", Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        }
+        catch (Npgsql.PostgresException ex) when (ex.ConstraintName == "reject_pl")
+        {
+            // TestServer propagates unhandled provider exceptions in development.
+        }
+
+        Assert.Equal("original", await StoredValueAsync(factory, "Keep.Key", "pl"));
+        Assert.Single(await ChangesAsync(factory));
+    }
+
+    [Fact]
     public async Task Undo_refuses_a_language_that_was_removed()
     {
         var factory = await CreateAppAsync();

@@ -32,6 +32,12 @@ public class TranslationHistoryStoreTests
             return Task.CompletedTask;
         }
 
+        public Task DeleteCultureAsync(string culture, CancellationToken cancellationToken = default)
+        {
+            Calls.Add("Delete");
+            return Task.CompletedTask;
+        }
+
         // What a transactional store such as PostgreSQL does.
         public Task SaveAsync(
             IReadOnlyCollection<Translation> translations,
@@ -61,6 +67,17 @@ public class TranslationHistoryStoreTests
     private static TranslationHistoryStore Create(IStore inner, ILogger<TranslationHistoryStore> logger)
         => new(inner, new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             new HttpContextAccessor(), TimeProvider.System, logger);
+
+    [Fact]
+    public async Task DeleteCultureRecordsOnlyTheDeletedLanguage()
+    {
+        var inner = new RecordingStore();
+        inner.Rows.AddRange([new Translation("A", "fr", "a"), new Translation("A", "en", "b")]);
+        var logger = new CountingLogger();
+        await Create(inner, logger).DeleteCultureAsync("FR");
+        Assert.Equal(["Delete"], inner.Calls);
+        Assert.Equal([1], logger.Counts);
+    }
 
     [Fact]
     public async Task Save_IsPassedOnAsOneCall_SoTheInnerStoreCanUseATransaction()

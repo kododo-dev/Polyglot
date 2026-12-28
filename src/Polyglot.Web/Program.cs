@@ -140,6 +140,11 @@ var panel = app.UseWayShell("/");
 if (auth.Enabled)
     app.MapOverviewWay();
 var editor = app.UseCultureWay(editorPath);
+// The published preview editor calls DeleteAsync and RemoveSupportedCultureAsync separately.
+// Enlist both writes until CultureWay ships the single transactional store operation.
+if (!string.IsNullOrWhiteSpace(connectionString) &&
+    typeof(Kododo.CultureWay.Core.Store.IStore).GetMethod(nameof(TranslationHistoryStore.DeleteCultureAsync)) is null)
+    editor.AddEndpointFilter(LegacyCultureDeletion.InTransactionAsync);
 if (auth.Enabled)
 {
     panel.RequireAuthorization();

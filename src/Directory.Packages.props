@@ -9,6 +9,7 @@
     <PackageVersion Include="Kododo.CultureWay.PostgreSQL" Version="4.0.0-preview.1" />
     <PackageVersion Include="Kododo.CultureWay.UI" Version="4.0.0-preview.1" />
     <PackageVersion Include="Kododo.Way.Shell" Version="4.0.0-preview.1" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="11.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.13" />
